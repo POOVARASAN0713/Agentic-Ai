@@ -43,11 +43,13 @@ class LLMManager:
         
         from langchain_google_genai import ChatGoogleGenerativeAI
 
-        return ChatGoogleGenerativeAI(
-            google_api_key=self.gemini_key,
-            model=self.gemini_model_name,
-            temperature=temperature,
-        )
+        model_args = {
+            "google_api_key": self.gemini_key,
+            "model": self.gemini_model_name,
+        }
+        if self.gemini_model_name != "gemini-3.8-flash":
+            model_args["temperature"] = temperature
+        return ChatGoogleGenerativeAI(**model_args)
 
     @staticmethod
     def _content_to_text(content: Any) -> str:

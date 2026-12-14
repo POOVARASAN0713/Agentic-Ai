@@ -74,3 +74,17 @@ def test_policy_fallback_answer_avoids_escalation_when_llm_is_unavailable(monkey
 
     assert response["should_escalate"] is False
     assert "7 to 14 business days" in response["answer"]
+
+
+def test_selected_company_document_collection_is_used(monkeypatch):
+    calls = []
+
+    def search_documents(**kwargs):
+        calls.append(kwargs)
+        return []
+
+    monkeypatch.setattr("agents.rag_agent.vector_store.search_documents", search_documents)
+    company = {"doc_collection": "docs_kaveri_care_multispecialty_hospital"}
+    process_rag_query("What are visiting hours?", company=company)
+
+    assert calls[0]["collection_name"] == company["doc_collection"]

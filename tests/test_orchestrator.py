@@ -58,7 +58,7 @@ def test_ai_support_policy_question_uses_rag():
     assert "24 hours" in response["answer"]
 
 
-def test_policy_questions_are_not_routed_to_faq():
+def test_policy_questions_check_faq_first_and_stop_on_a_match():
     calls = []
 
     def faq(_query):
@@ -69,9 +69,8 @@ def test_policy_questions_are_not_routed_to_faq():
         calls.append("rag")
         return {
             "agent": "rag",
-            "answer": f"policy answer for {query}",
+            "answer": f"faq answer for {query}",
             "confidence": 0.9,
-            "sources": ["online_marketplace_policy.txt"],
             "should_escalate": False,
         }
 
@@ -82,10 +81,10 @@ def test_policy_questions_are_not_routed_to_faq():
         "What documents are required for a damaged item refund?",
     ):
         response = orchestrator.process(query)
-        assert response["route"] == "rag"
-        assert response["agent"] == "rag"
+        assert response["route"] == "faq"
+        assert response["agent"] == "faq"
 
-    assert calls == ["rag", "rag", "rag"]
+    assert calls == ["faq", "faq", "faq"]
 
 
 def test_faq_success_stops_before_rag():
@@ -140,7 +139,7 @@ def test_low_confidence_path_uses_rag_then_escalates():
 
     response = SupportOrchestrator(faq, rag, escalation).process("Unknown policy question")
 
-    assert calls == ["rag", "escalation"]
+    assert calls == ["faq", "rag", "escalation"]
     assert response["agent"] == "escalation"
     assert response["route"] == "escalation"
     assert response["guardrail_passed"] is True
