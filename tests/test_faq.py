@@ -6,7 +6,7 @@ Tests exact query matching, paraphrased semantic search, low confidence rejectio
 import pytest
 from utils.document_loader import load_faqs
 from utils.vectorstore import vector_store
-from agents.faq_agent import faq_agent, process_faq_query
+from agents.faq_agent import FAQAgent, faq_agent, process_faq_query
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -79,3 +79,41 @@ def test_non_english_faq_never_returns_english_translation(monkeypatch):
 
     assert response["should_escalate"] is False
     assert any("\u0b80" <= character <= "\u0bff" for character in response["answer"])
+
+
+def test_selected_company_faq_collection_is_used_and_rejection_has_candidate_debug(monkeypatch):
+    calls = []
+
+    def search_faqs(**kwargs):
+        calls.append(kwargs)
+        return [{
+            "id": "faq-1",
+            "question": "What are the OPD timings?",
+            "answer": "The outpatient department is open from 8 AM to 5 PM.",
+            "category": "appointments",
+            "similarity_score": 0.72,
+            "semantic_score": 0.48,
+            "hybrid_score": 0.72,
+        }]
+
+    monkeypatch.setattr("agents.faq_agent.vector_store.search_faqs", search_faqs)
+    company = {"faq_collection": "faq_kaveri_care_multispecialty_hospital"}
+    result = FAQAgent(default_threshold=0.75).process("OPD timings", company=company)
+
+    assert calls[0]["collection_name"] == company["faq_collection"]
+    assert result["should_escalate"] is True
+    assert result["matched_question"] == "What are the OPD timings?"
+    assert result["debug"]["candidate_question"] == "What are the OPD timings?"
+    assert result["debug"]["similarity_score"] == 0.72
+
+
+def test_hybrid_score_boosts_exact_faq_keywords():
+    matches = [
+        {"question": "What are the OPD timings?", "answer": "OPD timings are 8 AM to 5 PM.", "similarity_score": 0.60},
+        {"question": "Where is the parking area?", "answer": "Parking is available near reception.", "similarity_score": 0.90},
+    ]
+
+    ranked = vector_store._hybrid_rank("OPD timings", matches, lambda item: item["question"] + " " + item["answer"], 2)
+
+    assert ranked[0]["question"] == "What are the OPD timings?"
+    assert ranked[0]["hybrid_score"] >= 0.75

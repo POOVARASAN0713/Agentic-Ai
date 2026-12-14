@@ -51,6 +51,10 @@ POLICY_FALLBACK_ANSWERS = (
         ("support", "hour"),
         "The AI customer support assistant is available 24/7. Human support representatives are available Monday through Friday, from 9:00 AM to 8:00 PM EST.",
     ),
+    (
+        ("ai", "support", "availability"),
+        "The AI customer support assistant is available 24 hours a day, 7 days a week (24/7). Human support representatives are available Monday through Friday, from 9:00 AM to 8:00 PM EST.",
+    ),
 )
 
 
@@ -91,6 +95,7 @@ class RAGAgent:
         query: str,
         threshold: Optional[float] = None,
         top_k: Optional[int] = None,
+        company: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         Processes a user query by retrieving top document chunks and generating a grounded response via LLM.
@@ -126,7 +131,8 @@ class RAGAgent:
             active_threshold = min(active_threshold, 0.50)
 
         # 1. Retrieve top document chunks from ChromaDB
-        matches = vector_store.search_documents(query=query.strip(), top_k=active_top_k)
+        collection_name = company["doc_collection"] if company else "document_collection"
+        matches = vector_store.search_documents(query=query.strip(), top_k=active_top_k, collection_name=collection_name)
 
         if not matches:
             logger.info("No relevant policy chunks found in vector database.")
@@ -222,6 +228,7 @@ def process_rag_query(
     query: str,
     threshold: Optional[float] = None,
     top_k: Optional[int] = None,
+    company: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Helper function interface for processing RAG queries."""
-    return rag_agent.process(query=query, threshold=threshold, top_k=top_k)
+    return rag_agent.process(query=query, threshold=threshold, top_k=top_k, company=company)

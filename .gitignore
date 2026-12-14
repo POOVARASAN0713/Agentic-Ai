@@ -30,3 +30,6 @@ Thumbs.db
 # Output logs
 *.log
 logs/
+
+data/companies/
+data/tenants.db

@@ -133,7 +133,7 @@ class FAQAgent:
     def __init__(self, default_threshold: Optional[float] = None):
         self.threshold = default_threshold if default_threshold is not None else config.FAQ_THRESHOLD
 
-    def process(self, query: str, threshold: Optional[float] = None) -> Dict[str, Any]:
+    def process(self, query: str, threshold: Optional[float] = None, company: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """
         Processes a user query by retrieving the top matching FAQ embedding.
 
@@ -160,7 +160,8 @@ class FAQAgent:
             }
 
         # Retrieve top 1 vector match from ChromaDB FAQ collection
-        matches = vector_store.search_faqs(query=query.strip(), top_k=3)
+        collection_name = company["faq_collection"] if company else "faq_collection"
+        matches = vector_store.search_faqs(query=query.strip(), top_k=3, collection_name=collection_name)
 
         if not matches:
             logger.info("No FAQ matches returned from vector database.")
@@ -174,13 +175,32 @@ class FAQAgent:
             }
 
         top_match = matches[0]
-        confidence = top_match["similarity_score"]
+        semantic_score = top_match.get("semantic_score", top_match["similarity_score"])
+        hybrid_score = top_match.get("hybrid_score", top_match["similarity_score"])
+        confidence = semantic_score if _needs_translation(query.strip()) else hybrid_score
         matched_question = top_match["question"]
         answer = top_match["answer"]
         faq_id = top_match["id"]
         category = top_match["category"]
+        candidate_debug = {
+            "collection": collection_name,
+            "candidate_question": matched_question,
+            "similarity_score": confidence,
+            "semantic_score": semantic_score,
+            "hybrid_score": hybrid_score,
+            "threshold": active_threshold,
+        }
 
-        logger.info(f"Top FAQ Candidate: ID={faq_id} [{category}] Q='{matched_question}' | Score={confidence}")
+        logger.info(
+            "Top FAQ Candidate: collection=%s ID=%s [%s] Q='%s' | semantic=%.4f hybrid=%.4f threshold=%.4f",
+            collection_name,
+            faq_id,
+            category,
+            matched_question,
+            candidate_debug["semantic_score"],
+            candidate_debug["hybrid_score"],
+            active_threshold,
+        )
 
         # Threshold Decision Evaluation
         if confidence >= active_threshold:
@@ -191,16 +211,24 @@ class FAQAgent:
                 "confidence": confidence,
                 "source": f"FAQ #{faq_id} ({category})",
                 "matched_question": matched_question,
+                "debug": candidate_debug,
                 "should_escalate": False,
             }
         else:
-            logger.info(f"FAQ Match REJECTED (Score {confidence} < Threshold {active_threshold}). Triggering escalation recommendation.")
+            logger.info(
+                "FAQ Match REJECTED: collection=%s Q='%s' score=%.4f threshold=%.4f",
+                collection_name,
+                matched_question,
+                confidence,
+                active_threshold,
+            )
             return {
                 "agent": "faq",
                 "answer": "No reliable FAQ match found.",
                 "confidence": confidence,
                 "source": None,
                 "matched_question": matched_question,
+                "debug": candidate_debug,
                 "should_escalate": True,
             }
 
@@ -209,6 +237,6 @@ class FAQAgent:
 faq_agent = FAQAgent()
 
 
-def process_faq_query(query: str, threshold: Optional[float] = None) -> Dict[str, Any]:
+def process_faq_query(query: str, threshold: Optional[float] = None, company: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Helper function interface for processing FAQ queries."""
-    return faq_agent.process(query=query, threshold=threshold)
+    return faq_agent.process(query=query, threshold=threshold, company=company)

@@ -41,11 +41,8 @@ class AppConfig:
         self.GEMINI_API_KEY: str = _get_setting("GEMINI_API_KEY")
 
         # LLM Models
-        configured_groq_model = _get_setting("GROQ_MODEL", "llama-3.3-70b-versatile")
-        self.GROQ_MODEL: str = {
-            "llama-3.1-8b-instant": "llama-3.3-70b-versatile",
-        }.get(configured_groq_model, configured_groq_model)
-        self.GEMINI_MODEL: str = _get_setting("GEMINI_MODEL", "gemini-2.0-flash")
+        self.GROQ_MODEL: str = _get_setting("GROQ_MODEL", "openai/gpt-oss-20b")
+        self.GEMINI_MODEL: str = _get_setting("GEMINI_MODEL", "gemini-3.8-flash")
 
         # Embedding Configuration
         self.EMBEDDING_MODEL_NAME: str = _get_setting(

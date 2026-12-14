@@ -1,6 +1,8 @@
 """LangGraph orchestration for the multi-agent customer support workflow."""
 
 from typing import Any, Callable, Dict, List, Optional, TypedDict
+from collections import OrderedDict
+from copy import deepcopy
 
 from langgraph.graph import END, START, StateGraph
 
@@ -38,6 +40,7 @@ class SupportState(TypedDict, total=False):
     trace: List[str]
     escalation_reason: Optional[str]
     confidence: float
+    company: Dict[str, Any]
 
 
 class SupportOrchestrator:
@@ -53,6 +56,7 @@ class SupportOrchestrator:
         self.rag_processor = rag_processor
         self.escalation_processor = escalation_processor
         self._knowledge_base_ready = False
+        self._answer_cache = OrderedDict()
         self.graph = self._build_graph()
 
     def _build_graph(self):
@@ -86,42 +90,16 @@ class SupportOrchestrator:
         query = state["query"]
         from agents.escalation_agent import escalation_agent
 
-        self._ensure_knowledge_base()
-        if vector_store.faq_collection.count() == 0:
-            return {
-                "route": "rag",
-                "trace": ["classify:faq_unavailable", "classify:policy_candidate"],
-            }
-
+        company = state.get("company")
+        if not company:
+            self._ensure_knowledge_base()
         query_lower = query.lower()
-        policy_markers = (
-            "policy",
-            "warranty",
-            "coverage",
-            "eligibility",
-            "rules",
-            "terms",
-            "time limit",
-            "timeframe",
-            "required documents",
-            "documents are required",
-            "requirements",
-            "exclusions",
-            "working hours",
-            "support hours",
+        support_identity_question = (
+            "support system" in query_lower
+            and any(term in query_lower for term in ("ai", "human", "automated", "bot"))
+            and query_lower.startswith(("is ", "are ", "does ", "what "))
         )
-        is_policy_question = any(marker in query_lower for marker in policy_markers)
-        is_support_availability_question = (
-            "support" in query_lower
-            and any(term in query_lower for term in ("ai", "human", "duration", "available", "hours", "system"))
-        )
-        if is_policy_question:
-            return {"route": "rag", "trace": ["classify:policy_candidate"]}
-        if is_support_availability_question and "policy" in query_lower:
-            return {"route": "rag", "trace": ["classify:policy_candidate"]}
-        if is_support_availability_question:
-            return {"route": "faq", "trace": ["classify:support_availability"]}
-        if escalation_agent.check_explicit_human_request(query):
+        if escalation_agent.check_explicit_human_request(query) and not support_identity_question:
             return {
                 "route": "escalation",
                 "escalation_reason": "Explicit human support representative requested",
@@ -146,8 +124,9 @@ class SupportOrchestrator:
         self._knowledge_base_ready = True
 
     def _faq_node(self, state: SupportState) -> Dict[str, Any]:
-        self._ensure_knowledge_base()
-        result = self.faq_processor(state["query"])
+        if not state.get("company"):
+            self._ensure_knowledge_base()
+        result = self.faq_processor(state["query"], **({"company": state["company"]} if state.get("company") else {}))
         return {
             "route": "faq",
             "response": result,
@@ -156,7 +135,7 @@ class SupportOrchestrator:
         }
 
     def _rag_node(self, state: SupportState) -> Dict[str, Any]:
-        result = self.rag_processor(state["query"])
+        result = self.rag_processor(state["query"], **({"company": state["company"]} if state.get("company") else {}))
         return {
             "route": "rag",
             "response": result,
@@ -169,6 +148,7 @@ class SupportOrchestrator:
             state["query"],
             reason=state.get("escalation_reason"),
             confidence=state.get("confidence", 0.0),
+            **({"company": state["company"]} if state.get("company") else {}),
         )
         return {
             "route": "escalation",
@@ -194,9 +174,17 @@ class SupportOrchestrator:
         response["trace"] = state.get("trace", []) + ["guardrails"]
         return {"response": response, "trace": response["trace"]}
 
-    def process(self, query: str) -> Dict[str, Any]:
+    def process(self, query: str, company: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Process one query and return the final auditable response payload."""
         clean_query = (query or "").strip()
+        company_key = (company or {}).get("slug", "default")
+        cache_key = (company_key, " ".join(clean_query.lower().split()))
+        if clean_query and cache_key in self._answer_cache:
+            cached_response = self._answer_cache[cache_key]
+            if cached_response.get("agent") != "escalation":
+                self._answer_cache.move_to_end(cache_key)
+                return deepcopy(cached_response)
+            self._answer_cache.pop(cache_key, None)
         if not clean_query:
             return self._guardrails_node(
                 {
@@ -230,13 +218,18 @@ class SupportOrchestrator:
                     },
                 }
             )["response"]
-        state = self.graph.invoke({"query": clean_query})
-        return state["response"]
+        state = self.graph.invoke({"query": clean_query, **({"company": company} if company else {})})
+        response = state["response"]
+        if response.get("agent") != "escalation":
+            self._answer_cache[cache_key] = deepcopy(response)
+            while len(self._answer_cache) > 256:
+                self._answer_cache.popitem(last=False)
+        return response
 
 
 support_orchestrator = SupportOrchestrator()
 
 
-def process_support_query(query: str) -> Dict[str, Any]:
+def process_support_query(query: str, company: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Convenience interface for the application and frontend."""
-    return support_orchestrator.process(query)
+    return support_orchestrator.process(query, company=company)
